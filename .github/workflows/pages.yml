@@ -1,0 +1,151 @@
+# Builds the 64-bit machine that runs inside the browser (Kali in this tab,
+# 64-bit) and publishes it as this repository's GitHub Pages site.
+#
+# This repository holds no source. The page and the build files live in the
+# main repository, CUNY-devharsh/cyber-labs, in docs/kali-browser64/ and
+# browser-vm64/. This workflow checks that repository out, builds the machine
+# and publishes the result here. The machine has its own site because a GitHub
+# Pages site may hold 1 GB, and the two browser machines together need more.
+#
+# One-time setup in this repository: Settings, Pages, Build and deployment,
+# Source: GitHub Actions.
+#
+# When it runs:
+#   - on a push to this repository
+#   - when you press Run workflow on the Actions page (do this after a change
+#     to browser-vm64/ or docs/kali-browser64/ in the main repository)
+#   - four times a day by itself. That run does nothing unless the files in
+#     the main repository have changed. GitHub switches scheduled runs off
+#     after 60 days without a commit here. Run workflow still works then.
+#
+# QEMU and the machine image are each built once for a given set of source
+# files and kept as release files in this repository.
+name: Publish the 64-bit machine
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "23 */6 * * *"
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  SOURCE_REPOSITORY: CUNY-devharsh/cyber-labs
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: write          # to store the builds as release files
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE64_FILE: kali-browser64-image.tar
+      QEMU64_FILE: kali-browser64-qemu.tar
+    steps:
+      - name: Get the page and the build files from the main repository
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SOURCE_REPOSITORY }}
+          path: src
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: See whether anything changed
+        id: plan
+        run: |
+          image_hash="${{ hashFiles('src/browser-vm64/**') }}"
+          qemu_hash="${{ hashFiles('src/browser-vm64/qemu/**') }}"
+          page_hash="${{ hashFiles('src/docs/kali-browser64/**') }}"
+          build_id="${image_hash:0:16}-${page_hash:0:16}"
+          owner="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          live="$(curl -fsS "https://${owner}.github.io/${GITHUB_REPOSITORY#*/}/build-id.txt" || true)"
+          echo "this build: $build_id"
+          echo "published:  ${live:-none}"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$live" = "$build_id" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "build_id=$build_id" >> "$GITHUB_OUTPUT"
+          echo "image_tag=kali-browser64-image-${image_hash:0:16}" >> "$GITHUB_OUTPUT"
+          echo "qemu_tag=kali-browser64-qemu-${qemu_hash:0:16}" >> "$GITHUB_OUTPUT"
+          mkdir -p "$GITHUB_WORKSPACE/site" "$RUNNER_TEMP/qemu-out"
+      - name: Look for a machine image built from these files
+        id: image64
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          if gh release download "${{ steps.plan.outputs.image_tag }}" --repo "$GITHUB_REPOSITORY" --pattern "$IMAGE64_FILE" --dir "$RUNNER_TEMP"; then
+            tar -xf "$RUNNER_TEMP/$IMAGE64_FILE" -C "$GITHUB_WORKSPACE/site"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Look for a QEMU build made from these files
+        id: qemu64
+        if: steps.plan.outputs.publish == 'true' && steps.image64.outputs.found != 'true'
+        run: |
+          if gh release download "${{ steps.plan.outputs.qemu_tag }}" --repo "$GITHUB_REPOSITORY" --pattern "$QEMU64_FILE" --dir "$RUNNER_TEMP"; then
+            tar -xf "$RUNNER_TEMP/$QEMU64_FILE" -C "$RUNNER_TEMP/qemu-out"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build QEMU for the browser
+        if: steps.plan.outputs.publish == 'true' && steps.image64.outputs.found != 'true' && steps.qemu64.outputs.found != 'true'
+        run: |
+          LAB_WORK="$RUNNER_TEMP/work64" bash src/browser-vm64/qemu/build-qemu.sh "$RUNNER_TEMP/qemu-out"
+          tar -cf "$RUNNER_TEMP/$QEMU64_FILE" -C "$RUNNER_TEMP/qemu-out" web bios native commit
+          gh release create "${{ steps.plan.outputs.qemu_tag }}" "$RUNNER_TEMP/$QEMU64_FILE" --repo "$GITHUB_REPOSITORY" \
+            --title "Kali in this tab, 64-bit: QEMU build" \
+            --notes "QEMU for the browser and for the build computer, made by the Publish the 64-bit machine workflow from browser-vm64/qemu/ in $SOURCE_REPOSITORY. The source and its license are named in web/SOURCE.txt and web/LICENSE-qemu.txt inside the file."
+          # Make room for the next step.
+          docker image rm lab/qemu-wasm-build lab/qemu-native-build || true
+          docker builder prune --all --force || true
+      - name: Build the machine image
+        if: steps.plan.outputs.publish == 'true' && steps.image64.outputs.found != 'true'
+        run: |
+          rm -f "$RUNNER_TEMP/$QEMU64_FILE"
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools
+          LAB_WORK="$RUNNER_TEMP/work64" LAB_QEMU_OUT="$RUNNER_TEMP/qemu-out" bash src/browser-vm64/build.sh "$GITHUB_WORKSPACE/site"
+          tar -cf "$RUNNER_TEMP/$IMAGE64_FILE" -C "$GITHUB_WORKSPACE/site" qemu xterm xterm-pty fflate image
+          gh release create "${{ steps.plan.outputs.image_tag }}" "$RUNNER_TEMP/$IMAGE64_FILE" --repo "$GITHUB_REPOSITORY" \
+            --title "Kali in this tab, 64-bit: machine image" \
+            --notes "Built by the Publish the 64-bit machine workflow from browser-vm64/ in $SOURCE_REPOSITORY. The site uses this image until those files change."
+      - name: Put the page beside the machine
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          rm -f "$RUNNER_TEMP/$IMAGE64_FILE"
+          cp src/docs/kali-browser64/index.html src/docs/kali-browser64/vm64.js src/docs/kali-browser64/sw.js src/docs/kali-browser64/lab-disk.js site/
+          echo "${{ steps.plan.outputs.build_id }}" > site/build-id.txt
+          touch site/.nojekyll
+          test -s site/image/info.json && test -s site/qemu/qemu-system-x86_64.wasm.gz
+          python3 -c "import json; d = json.load(open('site/image/info.json')); d['disk']['empty'] = len(d['disk']['empty']); print(json.dumps(d, indent=1))"
+          du -sh site
+      - uses: actions/configure-pages@v6
+        if: steps.plan.outputs.publish == 'true'
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.plan.outputs.publish == 'true'
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
