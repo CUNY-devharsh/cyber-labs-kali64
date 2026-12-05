@@ -25,3 +25,23 @@ Open the Actions page of this repository, pick Publish the 64-bit machine, and p
 Settings, then Pages, then set Source to GitHub Actions.
 
 This project is a course resource. It is not an official website of LaGuardia Community College or CUNY. Kali Linux is a trademark of OffSec.
+
+## License
+
+Copyright (C) 2026 Devharsh Trivedi
+
+This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation; either version 2 of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+The full text is in [LICENSE](LICENSE). The short name of this license is `GPL-2.0-or-later`.
+
+This license covers the files written for this project. The machines and the published site also contain software by other people, under their own licenses. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists it.
+
+## How to cite
+
+Press Cite this repository on the GitHub page of this repository. GitHub builds the citation from [CITATION.cff](CITATION.cff). That file also lists the work this project builds on.
+
+In plain text:
+
+Devharsh Trivedi. Cyber Labs: Kali in this tab, 64-bit. 2026. https://github.com/CUNY-devharsh/cyber-labs-kali64
